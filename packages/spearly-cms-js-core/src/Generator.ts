@@ -1,6 +1,7 @@
 import { HTMLElement, Node, parse } from 'node-html-parser';
 import { FieldTypeTags, SpearlyApiClient } from '@spearly/sdk-js';
 import getFieldsValuesDefinitions, { generateGetParamsFromAPIOptions, getCustomDateString, ReplaceDefinition } from './Utils.js'
+import { applyFieldStructure } from './Structure.js'
 import type { AnalyticsPostParams, Content, FieldTypeContentType, List } from '@spearly/sdk-js'
 
 /**
@@ -138,7 +139,8 @@ export class SpearlyJSGenerator {
             const replacementArray = getFieldsValuesDefinitions(result.attributes.fields.data, contentType, 2, true, this.options.dateFormatter);
             const uid = result.attributes.publicUid;
             const patternName = result.attributes.patternName;
-            let html = this.convertFromFieldsValueDefinitions(templateHtml, replacementArray, result, contentType, insertDebugInfo);
+            const structuredHtml = applyFieldStructure(templateHtml, result.attributes.fields.data, contentType);
+            let html = this.convertFromFieldsValueDefinitions(structuredHtml, replacementArray, result, contentType, insertDebugInfo);
             if (html.includes("cms-loop"))  {
                 html = await this.generateSubLoop(html, contentType, insertDebugInfo, result)
             }
@@ -184,7 +186,8 @@ export class SpearlyJSGenerator {
                 let generatedHtml = ""
                 for (const c of targetContents) {
                     const replacementArray = getFieldsValuesDefinitions(c.attributes.fields.data, contentTypeName, 2, true, this.options.dateFormatter);
-                    let html = this.convertFromFieldsValueDefinitions(cmsLoopNode.outerHTML, replacementArray, parentData, contentTypeId, insertDebugInfo);
+                    const structuredHtml = applyFieldStructure(cmsLoopNode.outerHTML, c.attributes.fields.data, contentTypeName);
+                    let html = this.convertFromFieldsValueDefinitions(structuredHtml, replacementArray, parentData, contentTypeId, insertDebugInfo);
                     generatedHtml += html;
                 }
                 cmsLoopNode.parentNode.innerHTML = cmsLoopNode.parentNode.innerHTML.replace(cmsLoopNode.outerHTML, generatedHtml);
@@ -199,7 +202,8 @@ export class SpearlyJSGenerator {
             let resultHtml = ""
             for (const c of result.data) {
                 const replacementArray = getFieldsValuesDefinitions(c.attributes.fields.data, variableName || contentType, 2, true, this.options.dateFormatter);
-                let html = this.convertFromFieldsValueDefinitions(templateHtml, replacementArray, c, contentType, insertDebugInfo);
+                const structuredHtml = applyFieldStructure(templateHtml, c.attributes.fields.data, variableName || contentType);
+                let html = this.convertFromFieldsValueDefinitions(structuredHtml, replacementArray, c, contentType, insertDebugInfo);
                 // Searching sub-loop in html.
                 if (html.includes("cms-loop")) {
                     html = await this.generateSubLoop(html, contentType, insertDebugInfo, c)
@@ -240,7 +244,8 @@ export class SpearlyJSGenerator {
                         definitionString: `{%= ${contentType}_#tag %}`,
                         fieldValue: tag,
                     })
-                    let html = this.convertFromFieldsValueDefinitions(templateHtml, replacementArray, c, contentType, insertDebugInfo)
+                    const structuredHtml = applyFieldStructure(templateHtml, c.attributes.fields.data, variableName || contentType)
+                    let html = this.convertFromFieldsValueDefinitions(structuredHtml, replacementArray, c, contentType, insertDebugInfo)
                     // Searching sub-loop in html
                     if (html.includes("cms-loop")) {
                         html = await this.generateSubLoop(html, contentType, insertDebugInfo, c)
@@ -269,7 +274,8 @@ export class SpearlyJSGenerator {
                     tag = tag.concat(tags[0].attributes.value as [])
                 }
 
-                let html = this.convertFromFieldsValueDefinitions(templateHtml, replacementArray, c, contentType, insertDebugInfo)
+                const structuredHtml = applyFieldStructure(templateHtml, c.attributes.fields.data, contentType)
+                let html = this.convertFromFieldsValueDefinitions(structuredHtml, replacementArray, c, contentType, insertDebugInfo)
                 // Searching sub-loop in html
                 if (html.includes("cms-loop")) {
                     html = await this.generateSubLoop(html, contentType, insertDebugInfo, c)
