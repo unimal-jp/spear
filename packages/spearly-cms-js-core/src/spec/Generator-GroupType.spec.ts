@@ -40,6 +40,12 @@ describe('group without repeats: {%= x_#child %}', () => {
             .toBe('<div><b>open</b></div>')
     })
 
+    it('renders cms-group-loop once for a group without repeats, and not at all when it is empty', async () => {
+        const template = '<div cms-group-loop="works_info">{%= works_info_#address %}</div>'
+        expect(await generate(template, fields())).toBe('<div>Tokyo &amp; Osaka</div>')
+        expect(await generate(template, fields({ info: null }))).toBe('')
+    })
+
     it('gives nothing for a missing group', async () => {
         expect(await generate('<div><p cms-if="works_info">{%= works_info_#address %}</p></div>', fields({ info: null }))).toBe('<div></div>')
     })
