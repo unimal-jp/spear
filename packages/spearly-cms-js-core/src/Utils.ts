@@ -73,6 +73,89 @@ export const humanFileSize = (bytes: number): string => {
     return `${size.toFixed(1)} ${units[unit]}`
 }
 
+export const isGroupField = (field: FieldTypeAll): boolean => (field.attributes.inputType as string) === 'group'
+
+// A group (spear#216) holds child values in the shape of the single types, without their
+// types: an object without repeats, an array of those with repeats (cms-api #3032).
+// Child names: `<prefix>_<group>_#<child>`, and inside a repeat `<prefix>_<group>_#item<n>_#<child>`
+// (cms-group-loop rewrites the template's `<prefix>_<group>_#` to that, see Structure.ts).
+export const groupChildName = (base: string, child: string, index?: number): string =>
+    index === undefined ? `${base}_#${child}` : `${base}_#item${index}_#${child}`
+
+export const groupItems = (value: unknown): { repeatable: boolean; items: Record<string, unknown>[] } => {
+    if (Array.isArray(value)) return { repeatable: true, items: value.filter(item => item && typeof item === 'object') }
+    if (value && typeof value === 'object') return { repeatable: false, items: [value as Record<string, unknown>] }
+    return { repeatable: false, items: [] }
+}
+
+// The kind of a value whose field type is not delivered (a group child), read from its shape.
+export type ValueKind = 'boolean' | 'select' | 'file' | 'other'
+
+export const kindOfValue = (value: unknown): ValueKind => {
+    if (typeof value === 'boolean') return 'boolean'
+    if (Array.isArray(value)) return 'select'
+    if (fileValue(value)) return 'file'
+    return 'other'
+}
+
+const selectDefinitions = (base: string, value: unknown, fieldId: string): ReplaceDefinition[] => {
+    const options = selectOptions(value)
+    return [
+        { definitionString: `{%= ${base} %}`, fieldValue: getEscapedString(options.map(option => option.label).join(', ')), debugInfo: { fieldId } },
+        { definitionString: `{%= ${base}_#value %}`, fieldValue: getEscapedString(options.map(option => option.value).join(',')), debugInfo: { fieldId } },
+        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
+        ...options.flatMap((option, index) => [
+            { definitionString: `{%= ${base}_#label_#${index} %}`, fieldValue: getEscapedString(option.label), debugInfo: { fieldId } },
+            { definitionString: `{%= ${base}_#value_#${index} %}`, fieldValue: getEscapedString(option.value), debugInfo: { fieldId } },
+        ]),
+    ]
+}
+
+const fileDefinitions = (base: string, value: unknown, fieldId: string): ReplaceDefinition[] => {
+    const file = fileValue(value)
+    if (!file) return []
+    const definitions: [string, string][] = [
+        ["", file.url], // URL does not need escaping, like image.
+        ["_#url", file.url],
+        ["_#name", getEscapedString(file.name)],
+        ["_#size", humanFileSize(file.size)],
+        ["_#mime", getEscapedString(file.mime)],
+    ]
+    return definitions.map(([suffix, fieldValue]) => ({ definitionString: `{%= ${base}${suffix} %}`, fieldValue, debugInfo: { fieldId } }))
+}
+
+// A group child. Its type is not delivered, so strings are escaped like a text field; a rich
+// text child is put in raw with `_#html` (the same treatment as a rich_text field).
+const childDefinitions = (base: string, value: unknown, fieldId: string): ReplaceDefinition[] => {
+    if (value === null || value === undefined) return []
+    switch (kindOfValue(value)) {
+        case 'boolean': return [{ definitionString: `{%= ${base} %}`, fieldValue: value ? 'true' : 'false', debugInfo: { fieldId } }]
+        case 'select': return selectDefinitions(base, value, fieldId)
+        case 'file': return fileDefinitions(base, value, fieldId)
+    }
+    if (typeof value === 'number') return [{ definitionString: `{%= ${base} %}`, fieldValue: value.toString(), debugInfo: { fieldId } }]
+    if (typeof value !== 'string') return []
+    return [
+        { definitionString: `{%= ${base} %}`, fieldValue: getEscapedString(value), debugInfo: { fieldId } },
+        { definitionString: `{%= ${base}_#html %}`, fieldValue: getEscapedStringRichText(value), debugInfo: { fieldId } },
+    ]
+}
+
+const newTypeDefinitions = (field: FieldTypeAll, prefix: string): ReplaceDefinition[] => {
+    const fieldId = field.attributes.identifier
+    const base = `${prefix}_${fieldId}`
+    const value = field.attributes.value as unknown
+
+    if (isBooleanField(field)) return [{ definitionString: `{%= ${base} %}`, fieldValue: booleanValue(value) ? 'true' : 'false', debugInfo: { fieldId } }]
+    if (isSelectField(field)) return selectDefinitions(base, value, fieldId)
+    if (isFileField(field)) return fileDefinitions(base, value, fieldId)
+
+    const { repeatable, items } = groupItems(value)
+    return items.flatMap((item, index) =>
+        Object.entries(item).flatMap(([child, childValue]) =>
+            childDefinitions(groupChildName(base, child, repeatable ? index : undefined), childValue, fieldId)))
+}
+
 export declare type ReplaceDefinition = {
     definitionString: string;
     fieldValue: string;
@@ -209,66 +292,8 @@ export default function getFieldsValuesDefinitions(
             }
           });
         }
-      } else if (isBooleanField(field)) {
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + " %}",
-            fieldValue: booleanValue(field.attributes.value) ? 'true' : 'false',
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-      } else if (isSelectField(field)) {
-        const options = selectOptions(field.attributes.value)
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + " %}",
-            fieldValue: getEscapedString(options.map(option => option.label).join(', ')),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#value %}",
-            fieldValue: getEscapedString(options.map(option => option.value).join(',')),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
-        options.forEach((option, index) => {
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#label_#" + index + " %}",
-            fieldValue: getEscapedString(option.label),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#value_#" + index + " %}",
-            fieldValue: getEscapedString(option.value),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-        })
-      } else if (isFileField(field)) {
-        const file = fileValue(field.attributes.value)
-        if (!file) return
-        const definitions: [string, string][] = [
-          ["", file.url], // URL does not need escaping, like image.
-          ["_#url", file.url],
-          ["_#name", getEscapedString(file.name)],
-          ["_#size", humanFileSize(file.size)],
-          ["_#mime", getEscapedString(file.mime)],
-        ]
-        definitions.forEach(([suffix, value]) => {
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + suffix + " %}",
-            fieldValue: value,
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-        })
+      } else if (isBooleanField(field) || isSelectField(field) || isFileField(field) || isGroupField(field)) {
+        Array.prototype.push.apply(replaceDefinitions, newTypeDefinitions(field, prefix))
       } else if (isContentType(field)) {
         if (disableContentType) return
         try {
