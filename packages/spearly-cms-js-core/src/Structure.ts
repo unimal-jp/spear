@@ -1,13 +1,14 @@
 import { HTMLElement, parse } from 'node-html-parser';
 import type { FieldTypeAll } from '@spearly/sdk-js';
-import { booleanValue, getEscapedString, isBooleanField, isSelectField, selectOptions } from './Utils.js';
+import { booleanValue, isBooleanField, isSelectField, selectOptions } from './Utils.js';
 
 // Template attributes that change the structure of the HTML for one content (spear#215):
 //
 //   <p cms-if="works_featured">...</p>       kept only when the field is on
 //   <p cms-unless="works_featured">...</p>   kept only when the field is off
 //   <li cms-option-loop="works_usage">{%= works_usage_#label %} ({%= works_usage_#value %})</li>
-//                                             repeated for each selected option
+//                                             repeated for each selected option; inside, the
+//                                             placeholders become `_#label_#<n>` / `_#value_#<n>`
 //
 // "On" is true for a boolean field, and "has a value" for any other field (not null, not
 // an empty string, not an empty array), so `cms-if="works_brochure"` hides a missing file.
@@ -50,10 +51,14 @@ const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: str
 
         element.removeAttribute(OPTION_LOOP_ATTRIBUTE);
         const template = element.outerHTML;
+        // Only numbered placeholders go into the HTML here. The values themselves are put in
+        // by convertFromFieldsValueDefinitions, from the `_#label_#<n>` / `_#value_#<n>`
+        // definitions of getFieldsValuesDefinitions, so they are escaped (and carry debug
+        // info) exactly like every other field.
         const repeated = selectOptions(field.attributes.value)
-            .map(option => template
-                .split(`{%= ${name}_#label %}`).join(getEscapedString(option.label))
-                .split(`{%= ${name}_#value %}`).join(getEscapedString(option.value)))
+            .map((_, index) => template
+                .split(`{%= ${name}_#label %}`).join(`{%= ${name}_#label_#${index} %}`)
+                .split(`{%= ${name}_#value %}`).join(`{%= ${name}_#value_#${index} %}`))
             .join('');
         element.replaceWith(parse(repeated));
     }

@@ -233,6 +233,23 @@ export default function getFieldsValuesDefinitions(
               fieldId: field.attributes.identifier
             }
         })
+        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
+        options.forEach((option, index) => {
+          replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + "_#label_#" + index + " %}",
+            fieldValue: getEscapedString(option.label),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+          })
+          replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + "_#value_#" + index + " %}",
+            fieldValue: getEscapedString(option.value),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+          })
+        })
       } else if (isFileField(field)) {
         const file = fileValue(field.attributes.value)
         if (!file) return

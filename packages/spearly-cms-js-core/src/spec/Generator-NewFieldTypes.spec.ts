@@ -67,6 +67,33 @@ describe('select: 選択肢', () => {
         expect(await generate(template, fields({ usage: [] }))).toBe('<ul></ul>')
     })
 
+    // 🇯🇵 繰り返しの中の表示名と値も、テキストのフィールドと同じ経路（convertFromFieldsValueDefinitions）で入る
+    // 🇬🇧 Labels and values inside the loop go through the same path as a text field (convertFromFieldsValueDefinitions)
+    it('puts loop labels and values in exactly like a text field, so markup and quotes cannot break out', async () => {
+        const nasty = `<script>alert("x")</script> it's`
+        const attrs = [
+            ...fields({ usage: [{ value: `v"'<script>`, label: nasty }] }),
+            { identifier: 'note', inputType: 'text', value: nasty } as ATTR,
+            { identifier: 'raw_value', inputType: 'text', value: `v"'<script>` } as ATTR,
+        ]
+
+        const loop = await generate('<ul><li cms-option-loop="works_usage" data-v="{%= works_usage_#value %}">{%= works_usage_#label %}</li></ul>', attrs)
+        const text = await generate('<ul><li data-v="{%= works_raw_value %}">{%= works_note %}</li></ul>', attrs)
+
+        expect(loop).toBe(text)
+        expect(loop).not.toContain('<script>')
+    })
+
+    it('marks loop values with data-spear in debug mode, like other fields', async () => {
+        const generator = new SpearlyJSGenerator('apikey', 'domain', 'analyticsDomain')
+        Object.defineProperty(generator, 'client', {
+            value: { getContent: () => Promise.resolve(generateServerContent(fields(), 'alias')) }
+        })
+        const [html] = await generator.generateContent('<ul><li cms-option-loop="works_usage">{%= works_usage_#label %}</li></ul>', 'works', 'contentId', { patternName: '' }, true)
+
+        expect(html).toBe('<ul><li><span data-spear="works--alias--usage">Web</span></li><li><span data-spear="works--alias--usage">印刷</span></li></ul>')
+    })
+
     it('escapes labels, in the list and in cms-option-loop', async () => {
         const usage = [{ value: 'x', label: '<b>' }]
         expect(await generate('<p>{%= works_usage %}</p>', fields({ usage }))).toBe('<p>&lt;b&gt;</p>')
