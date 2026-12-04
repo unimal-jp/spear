@@ -67,8 +67,10 @@ describe('select: 選択肢', () => {
         expect(await generate(template, fields({ usage: [] }))).toBe('<ul></ul>')
     })
 
-    it('escapes labels', async () => {
-        expect(await generate('<p>{%= works_usage %}</p>', fields({ usage: [{ value: 'x', label: '<b>' }] }))).toBe('<p>&lt;b&gt;</p>')
+    it('escapes labels, in the list and in cms-option-loop', async () => {
+        const usage = [{ value: 'x', label: '<b>' }]
+        expect(await generate('<p>{%= works_usage %}</p>', fields({ usage }))).toBe('<p>&lt;b&gt;</p>')
+        expect(await generate('<ul><li cms-option-loop="works_usage">{%= works_usage_#label %}</li></ul>', fields({ usage }))).toBe('<ul><li>&lt;b&gt;</li></ul>')
     })
 })
 
