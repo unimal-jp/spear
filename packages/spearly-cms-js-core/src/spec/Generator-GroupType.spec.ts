@@ -96,6 +96,16 @@ describe('group with repeats: cms-group-loop', () => {
                 + '<div><p>second</p><img src="{%= works_steps_#item1_#photo %}">{%= works_steps_#item1_#count %} {%= works_steps_#item1_#due_date %} {%= works_steps_#item1_#due_date_#date_only %}</div>')
     })
 
+    // 🇯🇵 子の画像は単体の画像と同じ出力（Spear は URL をエスケープしない）。埋め込み JS は単体の画像をエスケープするので、この例は共有しない
+    // 🇬🇧 An image child renders like a single image (Spear does not escape URLs); the embed escapes single images, so this one is not shared
+    it('renders an image child exactly like an image field', async () => {
+        const url = 'https://images.example/1.png?w=100&h=50'
+        const attrs = fields({ steps: [{ photo: url }], extra: [{ identifier: 'cover', inputType: 'image', value: url }] })
+
+        expect(await generate('<img cms-group-loop="works_steps" src="{%= works_steps_#photo %}">', attrs))
+            .toBe(await generate('<img src="{%= works_cover %}">', attrs))
+    })
+
     it('escapes child values exactly like a text field, so markup and quotes cannot break out', async () => {
         const nasty = `<script>alert("x")</script> it's`
         const attrs = fields({
