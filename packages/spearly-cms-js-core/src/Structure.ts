@@ -1,9 +1,9 @@
 import { HTMLElement, parse } from 'node-html-parser';
 import type { FieldTypeAll } from '@spearly/sdk-js';
 import {
-    booleanValue, groupChildName, groupItems, isBooleanField, isGroupField, isSelectField, kindOfValue, selectOptions,
+    booleanValue, groupChildName, groupChildren, groupItems, isBooleanField, isGroupField, isSelectField, kindOfValue, selectOptions,
 } from './Utils.js';
-import type { ValueKind } from './Utils.js';
+import type { GroupChild, ValueKind } from './Utils.js';
 
 // Template attributes that change the structure of the HTML for one content (spear#215, #216):
 //
@@ -14,10 +14,11 @@ import type { ValueKind } from './Utils.js';
 //                                             placeholders become `_#label_#<n>` / `_#value_#<n>`
 //   <li cms-group-loop="works_steps">{%= works_steps_#title %}</li>
 //                                             repeated for each item of a repeating group; inside,
-//                                             `works_steps_#` becomes `works_steps_#item<n>_#`
+//                                             `works_steps_#` becomes `works_steps_#item<n>_#`;
+//                                             a group without repeats renders once (none when empty)
 //
 // Group children are named `works_info_#address` (no repeats), so cms-if / cms-option-loop
-// work on them too, also inside cms-group-loop.
+// work on them too, also inside cms-group-loop. Their types come from group_fields (Utils.ts).
 //
 // "On" is true for a boolean, and "has a value" for anything else (not null, not an empty
 // string, not an empty array), so `cms-if="works_brochure"` hides a missing file. A name that
@@ -51,12 +52,19 @@ const resolveName = (fields: FieldTypeAll[], prefix: string, name: string): Reso
 
         const { repeatable, items } = groupItems(field.attributes.value);
         for (const [index, item] of items.entries()) {
-            for (const [child, value] of Object.entries(item)) {
-                if (groupChildName(base, child, repeatable ? index : undefined) === name) return { kind: kindOfValue(value), value };
+            for (const child of groupChildren(field, item)) {
+                if (groupChildName(base, child.identifier, repeatable ? index : undefined) === name) return { kind: childKind(child), value: child.value };
             }
         }
     }
     return undefined;
+};
+
+// The type from group_fields, or (older deliveries) the shape of the value.
+const childKind = ({ inputType, value }: GroupChild): ValueKind => {
+    if (inputType === 'boolean' || inputType === 'select' || inputType === 'file') return inputType;
+    if (inputType) return 'other';
+    return kindOfValue(value);
 };
 
 const isOn = ({ kind, value }: Resolved): boolean => (kind === 'boolean' ? booleanValue(value) : hasValue(value));
@@ -70,9 +78,10 @@ const applyGroupLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: stri
         element.removeAttribute(GROUP_LOOP_ATTRIBUTE);
         const template = element.outerHTML;
         const { repeatable, items } = groupItems(field.attributes.value);
-        const repeated = (repeatable ? items : [])
-            .map((_, index) => template.split(`${name}_#`).join(`${name}_#item${index}_#`))
-            .join('');
+        // A group without repeats renders once (its children keep their plain names), or not at all when empty.
+        const repeated = repeatable
+            ? items.map((_, index) => template.split(`${name}_#`).join(`${name}_#item${index}_#`)).join('')
+            : items.map(() => template).join('');
         element.replaceWith(parse(repeated));
     }
 };
