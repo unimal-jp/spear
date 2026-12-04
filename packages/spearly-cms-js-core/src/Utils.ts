@@ -27,6 +27,52 @@ const isContentType = (fieldType: FieldTypeAll): fieldType is FieldTypeContentTy
     return fieldType.attributes.inputType === 'content_type'
 }
 
+// Field types added for the WordPress migration pack (spear#215). @spearly/sdk-js does not
+// know them yet, so they are read from `inputType` and their value is checked here.
+//   boolean: true / false
+//   select:  always an array; each item is the option value, or { value, label }
+//   file:    { url, name, size, mime } (null when no file)
+export type SelectOption = { value: string; label: string };
+export type FileValue = { url: string; name: string; size: number; mime: string };
+
+export const isBooleanField = (field: FieldTypeAll): boolean => (field.attributes.inputType as string) === 'boolean'
+export const isSelectField = (field: FieldTypeAll): boolean => (field.attributes.inputType as string) === 'select'
+export const isFileField = (field: FieldTypeAll): boolean => (field.attributes.inputType as string) === 'file'
+
+export const booleanValue = (value: unknown): boolean => value === true || value === 'true'
+
+export const selectOptions = (value: unknown): SelectOption[] => {
+    if (!Array.isArray(value)) return []
+    return value.flatMap((item) => {
+        if (typeof item === 'string' || typeof item === 'number') return [{ value: String(item), label: String(item) }]
+        if (item && typeof item === 'object' && 'value' in item) {
+            const option = item as { value: unknown; label?: unknown }
+            const optionValue = String(option.value)
+            return [{ value: optionValue, label: option.label === undefined || option.label === null ? optionValue : String(option.label) }]
+        }
+        return []
+    })
+}
+
+export const fileValue = (value: unknown): FileValue | null => {
+    if (!value || typeof value !== 'object' || typeof (value as FileValue).url !== 'string') return null
+    const file = value as Partial<FileValue>
+    return { url: file.url as string, name: file.name ?? '', size: Number(file.size) || 0, mime: file.mime ?? '' }
+}
+
+// 1 KB = 1024 bytes, one decimal from KB up: 512 B, 1.5 KB, 20.0 MB.
+export const humanFileSize = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`
+    const units = ['KB', 'MB', 'GB']
+    let size = bytes / 1024
+    let unit = 0
+    while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024
+        unit++
+    }
+    return `${size.toFixed(1)} ${units[unit]}`
+}
+
 export declare type ReplaceDefinition = {
     definitionString: string;
     fieldValue: string;
@@ -163,6 +209,66 @@ export default function getFieldsValuesDefinitions(
             }
           });
         }
+      } else if (isBooleanField(field)) {
+        replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + " %}",
+            fieldValue: booleanValue(field.attributes.value) ? 'true' : 'false',
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+        })
+      } else if (isSelectField(field)) {
+        const options = selectOptions(field.attributes.value)
+        replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + " %}",
+            fieldValue: getEscapedString(options.map(option => option.label).join(', ')),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+        })
+        replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + "_#value %}",
+            fieldValue: getEscapedString(options.map(option => option.value).join(',')),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+        })
+        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
+        options.forEach((option, index) => {
+          replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + "_#label_#" + index + " %}",
+            fieldValue: getEscapedString(option.label),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+          })
+          replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + "_#value_#" + index + " %}",
+            fieldValue: getEscapedString(option.value),
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+          })
+        })
+      } else if (isFileField(field)) {
+        const file = fileValue(field.attributes.value)
+        if (!file) return
+        const definitions: [string, string][] = [
+          ["", file.url], // URL does not need escaping, like image.
+          ["_#url", file.url],
+          ["_#name", getEscapedString(file.name)],
+          ["_#size", humanFileSize(file.size)],
+          ["_#mime", getEscapedString(file.mime)],
+        ]
+        definitions.forEach(([suffix, value]) => {
+          replaceDefinitions.push({
+            definitionString: "{%= " + prefix + "_" + key + suffix + " %}",
+            fieldValue: value,
+            debugInfo: {
+              fieldId: field.attributes.identifier
+            }
+          })
+        })
       } else if (isContentType(field)) {
         if (disableContentType) return
         try {
@@ -188,7 +294,7 @@ export default function getFieldsValuesDefinitions(
     return replaceDefinitions;
 }
 
-const getEscapedString = (str: string): string => {
+export const getEscapedString = (str: string): string => {
     if (str) {
         return str.replace(/[\\$'"]/g, "\\$&")
         .split("\n").join("\\n")
