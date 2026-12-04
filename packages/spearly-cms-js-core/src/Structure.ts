@@ -1,21 +1,34 @@
 import { HTMLElement, parse } from 'node-html-parser';
 import type { FieldTypeAll } from '@spearly/sdk-js';
-import { booleanValue, isBooleanField, isSelectField, selectOptions } from './Utils.js';
+import {
+    booleanValue, groupChildName, groupChildren, groupItems, isBooleanField, isGroupField, isSelectField, kindOfValue, selectOptions,
+} from './Utils.js';
+import type { GroupChild, ValueKind } from './Utils.js';
 
-// Template attributes that change the structure of the HTML for one content (spear#215):
+// Template attributes that change the structure of the HTML for one content (spear#215, #216):
 //
 //   <p cms-if="works_featured">...</p>       kept only when the field is on
 //   <p cms-unless="works_featured">...</p>   kept only when the field is off
 //   <li cms-option-loop="works_usage">{%= works_usage_#label %} ({%= works_usage_#value %})</li>
 //                                             repeated for each selected option; inside, the
 //                                             placeholders become `_#label_#<n>` / `_#value_#<n>`
+//   <li cms-group-loop="works_steps">{%= works_steps_#title %}</li>
+//                                             repeated for each item of a repeating group; inside,
+//                                             `works_steps_#` becomes `works_steps_#item<n>_#`;
+//                                             a group without repeats renders once (none when empty)
 //
-// "On" is true for a boolean field, and "has a value" for any other field (not null, not
-// an empty string, not an empty array), so `cms-if="works_brochure"` hides a missing file.
-// An attribute that names no field of this content is left as it is: it may belong to a
-// nested cms-loop, which is rendered later with its own prefix.
+// Group children are named `works_info_#address` (no repeats), so cms-if / cms-option-loop
+// work on them too, also inside cms-group-loop. Their types come from group_fields (Utils.ts).
+//
+// "On" is true for a boolean, and "has a value" for anything else (not null, not an empty
+// string, not an empty array), so `cms-if="works_brochure"` hides a missing file. A name that
+// matches nothing of this content is left as it is: it may belong to a nested cms-loop, which
+// is rendered later with its own prefix.
 export const CONDITION_ATTRIBUTES = ['cms-if', 'cms-unless'] as const;
 export const OPTION_LOOP_ATTRIBUTE = 'cms-option-loop';
+export const GROUP_LOOP_ATTRIBUTE = 'cms-group-loop';
+
+type Resolved = { kind: ValueKind; value: unknown };
 
 const hasValue = (value: unknown): boolean => {
     if (value === null || value === undefined) return false;
@@ -24,19 +37,62 @@ const hasValue = (value: unknown): boolean => {
     return true;
 };
 
-const findField = (fields: FieldTypeAll[], prefix: string, name: string): FieldTypeAll | undefined =>
-    fields.find(field => `${prefix}_${field.attributes.identifier}` === name);
+const fieldKind = (field: FieldTypeAll): ValueKind => {
+    if (isBooleanField(field)) return 'boolean';
+    if (isSelectField(field)) return 'select';
+    return 'other';
+};
 
-const isOn = (field: FieldTypeAll): boolean =>
-    isBooleanField(field) ? booleanValue(field.attributes.value) : hasValue(field.attributes.value);
+// Every name this content answers to: its fields, and the children of its groups.
+const resolveName = (fields: FieldTypeAll[], prefix: string, name: string): Resolved | undefined => {
+    for (const field of fields) {
+        const base = `${prefix}_${field.attributes.identifier}`;
+        if (base === name) return { kind: fieldKind(field), value: field.attributes.value };
+        if (!isGroupField(field) || !name.startsWith(`${base}_#`)) continue;
+
+        const { repeatable, items } = groupItems(field.attributes.value);
+        for (const [index, item] of items.entries()) {
+            for (const child of groupChildren(field, item)) {
+                if (groupChildName(base, child.identifier, repeatable ? index : undefined) === name) return { kind: childKind(child), value: child.value };
+            }
+        }
+    }
+    return undefined;
+};
+
+// The type from group_fields, or (older deliveries) the shape of the value.
+const childKind = ({ inputType, value }: GroupChild): ValueKind => {
+    if (inputType === 'boolean' || inputType === 'select' || inputType === 'file') return inputType;
+    if (inputType) return 'other';
+    return kindOfValue(value);
+};
+
+const isOn = ({ kind, value }: Resolved): boolean => (kind === 'boolean' ? booleanValue(value) : hasValue(value));
+
+const applyGroupLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
+    for (const element of root.querySelectorAll(`[${GROUP_LOOP_ATTRIBUTE}]`)) {
+        const name = element.getAttribute(GROUP_LOOP_ATTRIBUTE) || '';
+        const field = fields.find(f => `${prefix}_${f.attributes.identifier}` === name);
+        if (!field || !isGroupField(field)) continue;
+
+        element.removeAttribute(GROUP_LOOP_ATTRIBUTE);
+        const template = element.outerHTML;
+        const { repeatable, items } = groupItems(field.attributes.value);
+        // A group without repeats renders once (its children keep their plain names), or not at all when empty.
+        const repeated = repeatable
+            ? items.map((_, index) => template.split(`${name}_#`).join(`${name}_#item${index}_#`)).join('')
+            : items.map(() => template).join('');
+        element.replaceWith(parse(repeated));
+    }
+};
 
 const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
     for (const attribute of CONDITION_ATTRIBUTES) {
         for (const element of root.querySelectorAll(`[${attribute}]`)) {
-            const field = findField(fields, prefix, element.getAttribute(attribute) || '');
-            if (!field) continue;
+            const resolved = resolveName(fields, prefix, element.getAttribute(attribute) || '');
+            if (!resolved) continue;
 
-            const keep = attribute === 'cms-if' ? isOn(field) : !isOn(field);
+            const keep = attribute === 'cms-if' ? isOn(resolved) : !isOn(resolved);
             if (keep) element.removeAttribute(attribute);
             else element.remove();
         }
@@ -46,8 +102,8 @@ const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: stri
 const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
     for (const element of root.querySelectorAll(`[${OPTION_LOOP_ATTRIBUTE}]`)) {
         const name = element.getAttribute(OPTION_LOOP_ATTRIBUTE) || '';
-        const field = findField(fields, prefix, name);
-        if (!field || !isSelectField(field)) continue;
+        const resolved = resolveName(fields, prefix, name);
+        if (!resolved || resolved.kind !== 'select') continue;
 
         element.removeAttribute(OPTION_LOOP_ATTRIBUTE);
         const template = element.outerHTML;
@@ -55,7 +111,7 @@ const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: str
         // by convertFromFieldsValueDefinitions, from the `_#label_#<n>` / `_#value_#<n>`
         // definitions of getFieldsValuesDefinitions, so they are escaped (and carry debug
         // info) exactly like every other field.
-        const repeated = selectOptions(field.attributes.value)
+        const repeated = selectOptions(resolved.value)
             .map((_, index) => template
                 .split(`{%= ${name}_#label %}`).join(`{%= ${name}_#label_#${index} %}`)
                 .split(`{%= ${name}_#value %}`).join(`{%= ${name}_#value_#${index} %}`))
@@ -65,14 +121,15 @@ const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: str
 };
 
 /**
- * Applies cms-if / cms-unless / cms-option-loop for one content. The HTML is parsed only
- * when it uses one of them, so templates without them come back byte for byte.
+ * Applies cms-group-loop, then cms-if / cms-unless, then cms-option-loop for one content. The
+ * HTML is parsed only when it uses one of them, so templates without them come back byte for byte.
  */
 export function applyFieldStructure(html: string, fields: FieldTypeAll[], prefix: string): string {
-    const used = [...CONDITION_ATTRIBUTES, OPTION_LOOP_ATTRIBUTE].some(attribute => html.includes(attribute));
+    const used = [...CONDITION_ATTRIBUTES, OPTION_LOOP_ATTRIBUTE, GROUP_LOOP_ATTRIBUTE].some(attribute => html.includes(attribute));
     if (!used) return html;
 
     const root = parse(html);
+    applyGroupLoops(root, fields, prefix);
     applyConditions(root, fields, prefix);
     applyOptionLoops(root, fields, prefix);
     return root.outerHTML;

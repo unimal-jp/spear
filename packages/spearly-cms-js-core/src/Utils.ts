@@ -73,6 +73,128 @@ export const humanFileSize = (bytes: number): string => {
     return `${size.toFixed(1)} ${units[unit]}`
 }
 
+export const isGroupField = (field: FieldTypeAll): boolean => (field.attributes.inputType as string) === 'group'
+
+// A group (spear#216) holds child values in the shape of the single types: an object without
+// repeats, an array of those with repeats (cms-api #3032). The delivery also carries the child
+// definitions, `group_fields: [{ identifier, input_type }]` (`groupFields` / `inputType` after
+// @spearly/sdk-js camelizes the keys). The SDK camelizes the keys of the value too, so a child
+// `first_name` arrives as `firstName`: with groupFields its value is looked up by both spellings
+// and it keeps its own identifier. Without groupFields (an older delivery) the value keys are used
+// as they arrive and the type is read from the value.
+// Child names: `<prefix>_<group>_#<child>`, and inside a repeat `<prefix>_<group>_#item<n>_#<child>`
+// (cms-group-loop rewrites the template's `<prefix>_<group>_#` to that, see Structure.ts).
+export const groupChildName = (base: string, child: string, index?: number): string =>
+    index === undefined ? `${base}_#${child}` : `${base}_#item${index}_#${child}`
+
+export type GroupChild = { identifier: string; inputType?: string; value: unknown }
+
+export const groupItems = (value: unknown): { repeatable: boolean; items: Record<string, unknown>[] } => {
+    if (Array.isArray(value)) return { repeatable: true, items: value.filter(item => item && typeof item === 'object') }
+    if (value && typeof value === 'object') return { repeatable: false, items: [value as Record<string, unknown>] }
+    return { repeatable: false, items: [] }
+}
+
+const snakeToCamel = (str: string): string => str.replace(/_./g, match => match.charAt(1).toUpperCase())
+
+const groupDefinitions = (field: FieldTypeAll): { identifier: string; inputType: string }[] | undefined => {
+    const attributes = field.attributes as unknown as { groupFields?: unknown; group_fields?: unknown }
+    const definitions = attributes.groupFields ?? attributes.group_fields
+    if (!Array.isArray(definitions)) return undefined
+    return definitions
+        .filter(definition => definition && typeof definition.identifier === 'string')
+        .map(definition => ({ identifier: definition.identifier, inputType: String(definition.inputType ?? definition.input_type ?? '') }))
+}
+
+export const groupChildren = (field: FieldTypeAll, item: Record<string, unknown>): GroupChild[] => {
+    const definitions = groupDefinitions(field)
+    if (!definitions) return Object.entries(item).map(([identifier, value]) => ({ identifier, value }))
+
+    return definitions.map(({ identifier, inputType }) => {
+        const camel = snakeToCamel(identifier)
+        const value = camel in item ? item[camel] : item[identifier]
+        return { identifier, inputType, value }
+    })
+}
+
+// The kind of a value whose field type is not delivered (a group child), read from its shape.
+export type ValueKind = 'boolean' | 'select' | 'file' | 'other'
+
+export const kindOfValue = (value: unknown): ValueKind => {
+    if (typeof value === 'boolean') return 'boolean'
+    if (Array.isArray(value)) return 'select'
+    if (fileValue(value)) return 'file'
+    return 'other'
+}
+
+const selectDefinitions = (base: string, value: unknown, fieldId: string): ReplaceDefinition[] => {
+    const options = selectOptions(value)
+    return [
+        { definitionString: `{%= ${base} %}`, fieldValue: getEscapedString(options.map(option => option.label).join(', ')), debugInfo: { fieldId } },
+        { definitionString: `{%= ${base}_#value %}`, fieldValue: getEscapedString(options.map(option => option.value).join(',')), debugInfo: { fieldId } },
+        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
+        ...options.flatMap((option, index) => [
+            { definitionString: `{%= ${base}_#label_#${index} %}`, fieldValue: getEscapedString(option.label), debugInfo: { fieldId } },
+            { definitionString: `{%= ${base}_#value_#${index} %}`, fieldValue: getEscapedString(option.value), debugInfo: { fieldId } },
+        ]),
+    ]
+}
+
+const fileDefinitions = (base: string, value: unknown, fieldId: string): ReplaceDefinition[] => {
+    const file = fileValue(value)
+    if (!file) return []
+    const definitions: [string, string][] = [
+        ["", file.url], // URL does not need escaping, like image.
+        ["_#url", file.url],
+        ["_#name", getEscapedString(file.name)],
+        ["_#size", humanFileSize(file.size)],
+        ["_#mime", getEscapedString(file.mime)],
+    ]
+    return definitions.map(([suffix, fieldValue]) => ({ definitionString: `{%= ${base}${suffix} %}`, fieldValue, debugInfo: { fieldId } }))
+}
+
+// A group child, rendered like the single type named by group_fields. Without a type (an
+// older delivery) it is read from the value, and a string is escaped like a text field.
+const childDefinitions = (base: string, child: GroupChild, fieldId: string, dateFormatter: Function): ReplaceDefinition[] => {
+    const { inputType, value } = child
+    if (value === null || value === undefined) return []
+    const one = (fieldValue: string): ReplaceDefinition[] => [{ definitionString: `{%= ${base} %}`, fieldValue, debugInfo: { fieldId } }]
+
+    switch (inputType || kindOfValue(value)) {
+        case 'boolean': return one(booleanValue(value) ? 'true' : 'false')
+        case 'select': return selectDefinitions(base, value, fieldId)
+        case 'file': return fileDefinitions(base, value, fieldId)
+        case 'rich_text': return one(getEscapedStringRichText(String(value)))
+        case 'image': return one(String(value)) // URL does not need escaping, like image.
+        case 'calendar': {
+            const date = new Date(value as string)
+            const failed = isNaN(date.getTime())
+            return [
+                ...one(failed ? "[Fail to convert time]" + String(value) : dateFormatter(date)),
+                { definitionString: `{%= ${base}_#date_only %}`, fieldValue: failed ? "[Fail to convert time]" + String(value) : dateFormatter(date, true), debugInfo: { fieldId } },
+            ]
+        }
+    }
+    if (typeof value === 'number') return one(value.toString())
+    if (typeof value !== 'string') return []
+    return one(getEscapedString(value))
+}
+
+const newTypeDefinitions = (field: FieldTypeAll, prefix: string, dateFormatter: Function): ReplaceDefinition[] => {
+    const fieldId = field.attributes.identifier
+    const base = `${prefix}_${fieldId}`
+    const value = field.attributes.value as unknown
+
+    if (isBooleanField(field)) return [{ definitionString: `{%= ${base} %}`, fieldValue: booleanValue(value) ? 'true' : 'false', debugInfo: { fieldId } }]
+    if (isSelectField(field)) return selectDefinitions(base, value, fieldId)
+    if (isFileField(field)) return fileDefinitions(base, value, fieldId)
+
+    const { repeatable, items } = groupItems(value)
+    return items.flatMap((item, index) =>
+        groupChildren(field, item).flatMap(child =>
+            childDefinitions(groupChildName(base, child.identifier, repeatable ? index : undefined), child, fieldId, dateFormatter)))
+}
+
 export declare type ReplaceDefinition = {
     definitionString: string;
     fieldValue: string;
@@ -209,66 +331,8 @@ export default function getFieldsValuesDefinitions(
             }
           });
         }
-      } else if (isBooleanField(field)) {
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + " %}",
-            fieldValue: booleanValue(field.attributes.value) ? 'true' : 'false',
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-      } else if (isSelectField(field)) {
-        const options = selectOptions(field.attributes.value)
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + " %}",
-            fieldValue: getEscapedString(options.map(option => option.label).join(', ')),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-        replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#value %}",
-            fieldValue: getEscapedString(options.map(option => option.value).join(',')),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-        })
-        // One pair per option for cms-option-loop, which numbers its placeholders (Structure.ts).
-        options.forEach((option, index) => {
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#label_#" + index + " %}",
-            fieldValue: getEscapedString(option.label),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + "_#value_#" + index + " %}",
-            fieldValue: getEscapedString(option.value),
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-        })
-      } else if (isFileField(field)) {
-        const file = fileValue(field.attributes.value)
-        if (!file) return
-        const definitions: [string, string][] = [
-          ["", file.url], // URL does not need escaping, like image.
-          ["_#url", file.url],
-          ["_#name", getEscapedString(file.name)],
-          ["_#size", humanFileSize(file.size)],
-          ["_#mime", getEscapedString(file.mime)],
-        ]
-        definitions.forEach(([suffix, value]) => {
-          replaceDefinitions.push({
-            definitionString: "{%= " + prefix + "_" + key + suffix + " %}",
-            fieldValue: value,
-            debugInfo: {
-              fieldId: field.attributes.identifier
-            }
-          })
-        })
+      } else if (isBooleanField(field) || isSelectField(field) || isFileField(field) || isGroupField(field)) {
+        Array.prototype.push.apply(replaceDefinitions, newTypeDefinitions(field, prefix, dateFormatter))
       } else if (isContentType(field)) {
         if (disableContentType) return
         try {
