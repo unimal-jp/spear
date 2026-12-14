@@ -5,6 +5,8 @@ export type ATTR = {
     inputType: 'text' | 'number' | 'rich_text' | 'image' | 'calendar' | 'map' | 'content_type' | 'tags' | 'boolean' | 'select' | 'file';
     value: string | number | boolean | null | Date | MapValue | string[] | { value: string; label: string }[] | { data: ServerContent[] }
         | { url: string; name: string; size: number; mime: string };
+    // A group's child definitions, as @spearly/sdk-js delivers them (camelized keys)
+    groupFields?: { identifier: string; inputType: string }[];
 }
 
 export const generateServerContent = (attrs: ATTR[], alias: string, dateOptions?: { createdAt?: string, publishedAt?: string, updatedAt?: string}) :ServerContent => {
@@ -19,6 +21,7 @@ export const generateServerContent = (attrs: ATTR[], alias: string, dateOptions?
                 // @spealry/sdk-js doesn't define reference as content
                 // @ts-ignore
                 value: attr.value,
+                ...(attr.groupFields ? { groupFields: attr.groupFields } : {}),
             },
             id: id.toString(),
             type: 'field',
