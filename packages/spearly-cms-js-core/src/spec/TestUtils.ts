@@ -2,8 +2,9 @@ import type { FieldType, FieldTypeAll, MapValue, ServerContent, ServerList } fro
 
 export type ATTR = {
     identifier: string;
-    inputType: 'text' | 'number' | 'rich_text' | 'image' | 'calendar' | 'map' | 'content_type' | 'tags';
-    value: string | number | Date | MapValue | string[] | { data: ServerContent[] };
+    inputType: 'text' | 'number' | 'rich_text' | 'image' | 'calendar' | 'map' | 'content_type' | 'tags' | 'boolean' | 'select' | 'file';
+    value: string | number | boolean | null | Date | MapValue | string[] | { value: string; label: string }[] | { data: ServerContent[] }
+        | { url: string; name: string; size: number; mime: string };
 }
 
 export const generateServerContent = (attrs: ATTR[], alias: string, dateOptions?: { createdAt?: string, publishedAt?: string, updatedAt?: string}) :ServerContent => {
@@ -12,6 +13,8 @@ export const generateServerContent = (attrs: ATTR[], alias: string, dateOptions?
         fields.push({
             attributes: {
                 identifier: attr.identifier,
+                // The new field types are not in @spearly/sdk-js yet
+                // @ts-ignore
                 inputType: attr.inputType,
                 // @spealry/sdk-js doesn't define reference as content
                 // @ts-ignore

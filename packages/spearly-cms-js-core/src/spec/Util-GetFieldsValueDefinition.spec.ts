@@ -33,7 +33,7 @@ const convertTestData = [
                     ], 'alias-sub-1'),
                 ]
             } } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -61,7 +61,7 @@ const convertTestData = [
         testName: "escape (text)",
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "text",      inputType: "text",      value: "<html>" } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -75,7 +75,7 @@ const convertTestData = [
         testName: "escape (rich_text)",
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "richText",  inputType: "rich_text", value: `<span>rich</span>\r\n"<hr>` } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -89,7 +89,7 @@ const convertTestData = [
         testName: "escape (image)",
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "image",     inputType: "image",     value: "https://foobar.com/img.png&id=日本語" } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -111,7 +111,7 @@ const convertTestData = [
                     ], 'alias-sub-1'),
                 ]
             }}},
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: false,
@@ -140,7 +140,7 @@ const convertTestData = [
                     ], 'alias-sub-1'),
                 ]
             }}},
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: false,
@@ -175,7 +175,7 @@ const convertTestData = [
                     ], 'alias-sub-1'),
                 ]
             }}},
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: false,
@@ -188,7 +188,7 @@ const convertTestData = [
         testName: 'date formatter (日本語フォーマット)',
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "date", inputType: "calendar", value: "2022-12-05 11:22:33" } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -203,7 +203,7 @@ const convertTestData = [
         testName: 'date formatter (YYYY-MM-DD hh:mm:ss)',
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "date", inputType: "calendar", value: "2022-12-05 11:22:33" } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,
@@ -218,7 +218,7 @@ const convertTestData = [
         testName: 'date formatter throw Error',
         fields: [
             { id: "1234", type: "field", attributes: { identifier: "date", inputType: "calendar", value: "2022-12-05 11:22:33" } },
-        ] as FieldTypeAll[],
+        ] as unknown as FieldTypeAll[],
         prefix: "a",
         depth: 0,
         disableContentType: true,

@@ -95,9 +95,13 @@ export function generateAPIOptionMap(node: Element): APIOption {
   return apiOptions
 }
 
+// Attributes that @spearly/cms-js-core (1.1.0 and later) evaluates for each content, on the
+// element itself too, so they are not removed here (spear#215).
+export const KEPT_CMS_ATTRIBUTES = ["cms-if", "cms-unless", "cms-option-loop"]
+
 export function removeCMSAttributes(node: Element) {
   for (const key in node.attributes) {
-    if (key.startsWith("cms-")) {
+    if (key.startsWith("cms-") && !KEPT_CMS_ATTRIBUTES.includes(key)) {
       node.removeAttribute(key)
     }
   }
