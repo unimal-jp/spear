@@ -158,8 +158,10 @@ const fileDefinitions = (base: string, value: unknown, fieldId: string): Replace
 // older delivery) it is read from the value, and a string is escaped like a text field.
 const childDefinitions = (base: string, child: GroupChild, fieldId: string, dateFormatter: Function): ReplaceDefinition[] => {
     const { inputType, value } = child
-    if (value === null || value === undefined) return []
     const one = (fieldValue: string): ReplaceDefinition[] => [{ definitionString: `{%= ${base} %}`, fieldValue, debugInfo: { fieldId } }]
+    // A boolean child without a value is off, like a boolean field.
+    if (inputType === 'boolean' && (value === null || value === undefined)) return one('false')
+    if (value === null || value === undefined) return []
 
     switch (inputType || kindOfValue(value)) {
         case 'boolean': return one(booleanValue(value) ? 'true' : 'false')
@@ -168,11 +170,19 @@ const childDefinitions = (base: string, child: GroupChild, fieldId: string, date
         case 'rich_text': return one(getEscapedStringRichText(String(value)))
         case 'image': return one(String(value)) // URL does not need escaping, like image.
         case 'calendar': {
-            const date = new Date(value as string)
-            const failed = isNaN(date.getTime())
+            // Like a calendar field: an invalid date or a formatter that throws gives "[Fail to convert time]".
+            const format = (dateOnly: boolean): string => {
+                const date = new Date(value as string)
+                if (isNaN(date.getTime())) return "[Fail to convert time]" + String(value)
+                try {
+                    return dateOnly ? dateFormatter(date, true) : dateFormatter(date)
+                } catch (e) {
+                    return "[Fail to convert time]" + String(value)
+                }
+            }
             return [
-                ...one(failed ? "[Fail to convert time]" + String(value) : dateFormatter(date)),
-                { definitionString: `{%= ${base}_#date_only %}`, fieldValue: failed ? "[Fail to convert time]" + String(value) : dateFormatter(date, true), debugInfo: { fieldId } },
+                ...one(format(false)),
+                { definitionString: `{%= ${base}_#date_only %}`, fieldValue: format(true), debugInfo: { fieldId } },
             ]
         }
     }

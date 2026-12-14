@@ -125,6 +125,47 @@ describe('group with repeats: cms-group-loop', () => {
             .toBe('<li><span data-spear="works--alias--steps">Step 1</span></li><li><span data-spear="works--alias--steps">Step &lt;2&gt;</span></li>')
     })
 
+    it('expands a cms-group-loop inside the cms-group-loop of a group without repeats', async () => {
+        expect(await generate('<section cms-group-loop="works_info">{%= works_info_#address %}<ol><li cms-group-loop="works_steps">{%= works_steps_#title %}</li></ol></section>', fields()))
+            .toBe('<section>Tokyo &amp; Osaka<ol><li>Step 1</li><li>Step &lt;2&gt;</li></ol></section>')
+    })
+
+    // 🇯🇵 #217 と同じく、属性を取り除いても他の属性は書いたまま残る 🇬🇧 as in #217, the other attributes stay as written
+    it('keeps the other attributes of the element as written', async () => {
+        const attributes = `pattern="\\d+" @click.prevent="go()" x-on:keydown.enter='go("a")' disabled`
+        expect(await generate(`<input cms-group-loop="works_steps" ${attributes} value="{%= works_steps_#title %}">`, fields({ steps: [{ title: 'a' }] })))
+            .toBe(`<input ${attributes} value="a">`)
+    })
+
+    it('treats a boolean child without a value as off', async () => {
+        expect(await generate('<li cms-group-loop="works_steps">{%= works_steps_#done %}<i cms-unless="works_steps_#done">todo</i></li>', fields({ steps: [{ title: 'a' }] })))
+            .toBe('<li>false<i>todo</i></li>')
+    })
+
+    it('gives "[Fail to convert time]" for a calendar child when the date formatter throws, like a calendar field', async () => {
+        const generator = new SpearlyJSGenerator('apikey', 'domain', 'analyticsDomain', {
+            dateFormatter: () => { throw new Error('format') },
+        } as unknown as SpearlyJSGeneratorOption)
+        Object.defineProperty(generator, 'client', {
+            value: { getContent: () => Promise.resolve(generateServerContent(fields({ steps: [{ dueDate: '2027-01-29T10:30:00+09:00' }] }), 'alias')) }
+        })
+        const [html] = await generator.generateContent('<p cms-group-loop="works_steps">{%= works_steps_#due_date %}|{%= works_steps_#due_date_#date_only %}</p>', 'works', 'contentId', { patternName: '' }, false)
+
+        expect(html).toBe('<p>[Fail to convert time]2027-01-29T10:30:00+09:00|[Fail to convert time]2027-01-29T10:30:00+09:00</p>')
+    })
+
+    it('repeats a group of the content referenced by cms-loop with its own prefix', async () => {
+        const attrs: ATTR[] = [
+            { identifier: 'title', inputType: 'text', value: 'parent' },
+            { identifier: 'ref', inputType: 'content_type', value: { data: [
+                generateServerContent([group('steps', [{ title: 'r1' }, { title: 'r2' }], stepFields)], 's1'),
+            ] } },
+        ]
+
+        expect(await generate('<div><div cms-loop cms-field="ref"><i cms-group-loop="works_ref_steps">{%= works_ref_steps_#title %}</i></div></div>', attrs))
+            .toBe('<div><div><i>r1</i><i>r2</i></div></div>')
+    })
+
     it('leaves a cms-group-loop naming no group of this content alone', async () => {
         expect(await generate('<li cms-group-loop="works_ref_steps">x</li>', fields())).toBe('<li cms-group-loop="works_ref_steps">x</li>')
     })
