@@ -26,6 +26,22 @@ describe('boolean: 真偽値', () => {
         expect(await generate('<p>{%= works_featured %}</p>', fields({ featured: 'false' }))).toBe('<p>false</p>')
     })
 
+    it('treats a boolean without a value as off, in {%= x %} and in cms-if / cms-unless', async () => {
+        const template = '<div>{%= works_featured %}<b cms-if="works_featured">on</b><i cms-unless="works_featured">off</i></div>'
+        expect(await generate(template, fields({ featured: null }))).toBe('<div>false<i>off</i></div>')
+    })
+
+    // 🇯🇵 node-html-parser の removeAttribute は他の属性を組み立て直し、`\` を落とし、`.` を含む名前を分けてしまう
+    // 🇬🇧 node-html-parser's removeAttribute rebuilds the other attributes, dropping `\` and splitting names with a dot
+    it('keeps the other attributes of the element as written', async () => {
+        const attributes = `pattern="\\d{3}-\\d{4}" alt="" @click.outside="open = false" x-on:keydown.enter='go("a")' disabled data-x=a/b`
+
+        expect(await generate(`<div><input cms-if="works_featured" ${attributes}></div>`, fields())).toBe(`<div><input ${attributes}></div>`)
+        expect(await generate(`<div><input ${attributes} cms-unless="works_featured"></div>`, fields({ featured: false }))).toBe(`<div><input ${attributes}></div>`)
+        expect(await generate(`<ul><li ${attributes} cms-option-loop="works_usage">{%= works_usage_#label %}</li></ul>`, fields({ usage: ['web'] })))
+            .toBe(`<ul><li ${attributes}>web</li></ul>`)
+    })
+
     it('cms-if keeps the element only when on, cms-unless only when off', async () => {
         const template = '<div><b cms-if="works_featured">PICK UP</b><i cms-unless="works_featured">normal</i></div>'
 
@@ -94,6 +110,13 @@ describe('select: 選択肢', () => {
         expect(html).toBe('<ul><li><span data-spear="works--alias--usage">Web</span></li><li><span data-spear="works--alias--usage">印刷</span></li></ul>')
     })
 
+    it('expands a cms-option-loop inside another one', async () => {
+        const attrs = [...fields({ usage: ['web', 'print'] }), { identifier: 'color', inputType: 'select', value: ['red', 'blue'] } as ATTR]
+        const template = '<div><p cms-option-loop="works_usage">{%= works_usage_#label %}:<i cms-option-loop="works_color">{%= works_color_#label %}</i></p></div>'
+
+        expect(await generate(template, attrs)).toBe('<div><p>web:<i>red</i><i>blue</i></p><p>print:<i>red</i><i>blue</i></p></div>')
+    })
+
     it('escapes labels, in the list and in cms-option-loop', async () => {
         const usage = [{ value: 'x', label: '<b>' }]
         expect(await generate('<p>{%= works_usage %}</p>', fields({ usage }))).toBe('<p>&lt;b&gt;</p>')
@@ -128,6 +151,22 @@ describe('lists and nested loops', () => {
         expect(html).toBe('<p>Work A<b>!</b></p><p>Work A</p>')
     })
 
+    it('evaluates the conditions and option loops per content for each generated page', async () => {
+        const generator = new SpearlyJSGenerator('apikey', 'domain', 'analyticsDomain')
+        Object.defineProperty(generator, 'client', {
+            value: {
+                getList: () => Promise.resolve(generateServerListFromContent([
+                    generateServerContent(fields(), 'a'),
+                    generateServerContent(fields({ featured: false, usage: ['print'] }), 'b'),
+                ]))
+            }
+        })
+
+        const pages = await generator.generateEachContentFromList('<p><b cms-if="works_featured">!</b><i cms-option-loop="works_usage">{%= works_usage_#value %}</i></p>', 'works', new Map(), '', false)
+
+        expect(pages.map(page => page.generatedHtml)).toEqual(['<p><b>!</b><i>web</i><i>print</i></p>', '<p><i>print</i></p>'])
+    })
+
     it('evaluates a condition inside cms-loop against the referenced content', async () => {
         const attrs: ATTR[] = [
             { identifier: 'title', inputType: 'text', value: 'parent' },
@@ -149,6 +188,10 @@ describe('helpers', () => {
         expect(humanFileSize(1536)).toBe('1.5 KB')
         expect(humanFileSize(20 * 1024 * 1024)).toBe('20.0 MB')
         expect(humanFileSize(3 * 1024 * 1024 * 1024)).toBe('3.0 GB')
+        // 🇯🇵 丸めたあとの値で単位を上げる 🇬🇧 the unit goes up on the rounded size
+        expect(humanFileSize(1023)).toBe('1023 B')
+        expect(humanFileSize(1024)).toBe('1.0 KB')
+        expect(humanFileSize(1048575)).toBe('1.0 MB')
     })
 
     it('selectOptions accepts values and { value, label }, and ignores anything else', () => {

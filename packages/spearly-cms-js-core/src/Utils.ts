@@ -66,7 +66,8 @@ export const humanFileSize = (bytes: number): string => {
     const units = ['KB', 'MB', 'GB']
     let size = bytes / 1024
     let unit = 0
-    while (size >= 1024 && unit < units.length - 1) {
+    // Compare the rounded size, so 1048575 B is "1.0 MB" and not "1024.0 KB".
+    while (Number(size.toFixed(1)) >= 1024 && unit < units.length - 1) {
         size /= 1024
         unit++
     }
@@ -215,7 +216,9 @@ export default function getFieldsValuesDefinitions(
     }
     const replaceDefinitions = Array<ReplaceDefinition>();
     fields.forEach(field => {
-      if (field.attributes.value === null) return
+      // A boolean without a value (e.g. a field added after the content was saved) is off,
+      // as cms-unless already treats it.
+      if (field.attributes.value === null && !isBooleanField(field)) return
       let key = field.attributes.identifier;
       if (isTextType(field)) {
         replaceDefinitions.push({

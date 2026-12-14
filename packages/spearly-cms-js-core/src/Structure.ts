@@ -69,21 +69,29 @@ const childKind = ({ inputType, value }: GroupChild): ValueKind => {
 
 const isOn = ({ kind, value }: Resolved): boolean => (kind === 'boolean' ? booleanValue(value) : hasValue(value));
 
-const applyGroupLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
-    for (const element of root.querySelectorAll(`[${GROUP_LOOP_ATTRIBUTE}]`)) {
-        const name = element.getAttribute(GROUP_LOOP_ATTRIBUTE) || '';
-        const field = fields.find(f => `${prefix}_${f.attributes.identifier}` === name);
-        if (!field || !isGroupField(field)) continue;
 
-        element.removeAttribute(GROUP_LOOP_ATTRIBUTE);
-        const template = element.outerHTML;
-        const { repeatable, items } = groupItems(field.attributes.value);
-        // A group without repeats renders once (its children keep their plain names), or not at all when empty.
-        const repeated = repeatable
-            ? items.map((_, index) => template.split(`${name}_#`).join(`${name}_#item${index}_#`)).join('')
-            : items.map(() => template).join('');
-        element.replaceWith(parse(repeated));
+// node-html-parser's removeAttribute rebuilds every other attribute from its own parse, which
+// drops backslashes (`pattern="\d{3}"` becomes `pattern="d{3}"`) and splits names with a dot
+// (`@click.outside` becomes `@click .outside`). Only the one attribute is cut out of the raw
+// string here, so the others stay as they were written.
+const ATTRIBUTE_PATTERN = /\s*([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
+
+export const removeAttributeAsWritten = (element: HTMLElement, name: string) => {
+    const raw = element.rawAttrs;
+    let rebuilt = '';
+    let last = 0;
+    for (const match of raw.matchAll(ATTRIBUTE_PATTERN)) {
+        const start = match.index ?? 0;
+        rebuilt += raw.slice(last, start);
+        if (match[1].toLowerCase() !== name.toLowerCase()) rebuilt += match[0];
+        last = start + match[0].length;
     }
+    rebuilt += raw.slice(last);
+    element.rawAttrs = rebuilt.replace(/^\s+/, '');
+    // The parsed attributes are cached; drop them so they are read again from rawAttrs.
+    const cached = element as unknown as { _attrs?: unknown; _rawAttrs?: unknown };
+    delete cached._attrs;
+    delete cached._rawAttrs;
 };
 
 const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
@@ -93,32 +101,62 @@ const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: stri
             if (!resolved) continue;
 
             const keep = attribute === 'cms-if' ? isOn(resolved) : !isOn(resolved);
-            if (keep) element.removeAttribute(attribute);
+            if (keep) removeAttributeAsWritten(element, attribute);
             else element.remove();
         }
     }
 };
 
-const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
-    for (const element of root.querySelectorAll(`[${OPTION_LOOP_ATTRIBUTE}]`)) {
-        const name = element.getAttribute(OPTION_LOOP_ATTRIBUTE) || '';
-        const resolved = resolveName(fields, prefix, name);
-        if (!resolved || resolved.kind !== 'select') continue;
+// Expands one element at a time and searches again, so a loop inside a loop (also one that was
+// just repeated) is expanded too. `repeat` gets the name and returns how to repeat the element's
+// HTML (without the attribute), or undefined when the name matches nothing of this content: then
+// the element keeps its attribute for a nested cms-loop and is not looked at again.
+type Repeat = (template: string) => string;
 
-        element.removeAttribute(OPTION_LOOP_ATTRIBUTE);
-        const template = element.outerHTML;
+const expandEach = (root: HTMLElement, attribute: string, repeat: (name: string) => Repeat | undefined) => {
+    const skipped = new Set<HTMLElement>();
+    for (;;) {
+        const element = root.querySelectorAll(`[${attribute}]`).find(candidate => !skipped.has(candidate));
+        if (!element) return;
+
+        const render = repeat(element.getAttribute(attribute) || '');
+        if (!render) {
+            skipped.add(element);
+            continue;
+        }
+        removeAttributeAsWritten(element, attribute);
+        element.replaceWith(parse(render(element.outerHTML)));
+    }
+};
+
+const applyGroupLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) =>
+    expandEach(root, GROUP_LOOP_ATTRIBUTE, name => {
+        const field = fields.find(f => `${prefix}_${f.attributes.identifier}` === name);
+        if (!field || !isGroupField(field)) return undefined;
+
+        const { repeatable, items } = groupItems(field.attributes.value);
+        // A group without repeats renders once (its children keep their plain names), or not at all when empty.
+        return template => repeatable
+            ? items.map((_, index) => template.split(`${name}_#`).join(`${name}_#item${index}_#`)).join('')
+            : items.map(() => template).join('');
+    });
+
+const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) =>
+    expandEach(root, OPTION_LOOP_ATTRIBUTE, name => {
+        const resolved = resolveName(fields, prefix, name);
+        if (!resolved || resolved.kind !== 'select') return undefined;
+
         // Only numbered placeholders go into the HTML here. The values themselves are put in
         // by convertFromFieldsValueDefinitions, from the `_#label_#<n>` / `_#value_#<n>`
         // definitions of getFieldsValuesDefinitions, so they are escaped (and carry debug
         // info) exactly like every other field.
-        const repeated = selectOptions(resolved.value)
+        const options = selectOptions(resolved.value);
+        return template => options
             .map((_, index) => template
                 .split(`{%= ${name}_#label %}`).join(`{%= ${name}_#label_#${index} %}`)
                 .split(`{%= ${name}_#value %}`).join(`{%= ${name}_#value_#${index} %}`))
             .join('');
-        element.replaceWith(parse(repeated));
-    }
-};
+    });
 
 /**
  * Applies cms-group-loop, then cms-if / cms-unless, then cms-option-loop for one content. The
