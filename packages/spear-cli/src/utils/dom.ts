@@ -3,7 +3,7 @@ import { parse } from "node-html-parser";
 import mime from "mime-types";
 import { minify } from "html-minifier-terser";
 import { GetContentOption, SpearlyJSGenerator } from "@spearly/cms-js-core"
-import { generateAPIOptionMap } from "./util.js";
+import { KEPT_CMS_ATTRIBUTES, generateAPIOptionMap } from "./util.js";
 import { SpearSettings } from "../interfaces/HookCallbackInterface";
 import { DefaultSettings } from "../interfaces/SettingsInterfaces";
 
@@ -695,7 +695,7 @@ export function embedAssets(filepath: string, state: State, assets: {[key:string
 
 function removeCMSAttributes(node: Element) {
   for (const key in node.attributes) {
-    if (key.startsWith("cms-")) {
+    if (key.startsWith("cms-") && !KEPT_CMS_ATTRIBUTES.includes(key)) {
       node.removeAttribute(key);
     }
   }

@@ -30,6 +30,30 @@ const findField = (fields: FieldTypeAll[], prefix: string, name: string): FieldT
 const isOn = (field: FieldTypeAll): boolean =>
     isBooleanField(field) ? booleanValue(field.attributes.value) : hasValue(field.attributes.value);
 
+// node-html-parser's removeAttribute rebuilds every other attribute from its own parse, which
+// drops backslashes (`pattern="\d{3}"` becomes `pattern="d{3}"`) and splits names with a dot
+// (`@click.outside` becomes `@click .outside`). Only the one attribute is cut out of the raw
+// string here, so the others stay as they were written.
+const ATTRIBUTE_PATTERN = /\s*([^\s"'>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
+
+export const removeAttributeAsWritten = (element: HTMLElement, name: string) => {
+    const raw = element.rawAttrs;
+    let rebuilt = '';
+    let last = 0;
+    for (const match of raw.matchAll(ATTRIBUTE_PATTERN)) {
+        const start = match.index ?? 0;
+        rebuilt += raw.slice(last, start);
+        if (match[1].toLowerCase() !== name.toLowerCase()) rebuilt += match[0];
+        last = start + match[0].length;
+    }
+    rebuilt += raw.slice(last);
+    element.rawAttrs = rebuilt.replace(/^\s+/, '');
+    // The parsed attributes are cached; drop them so they are read again from rawAttrs.
+    const cached = element as unknown as { _attrs?: unknown; _rawAttrs?: unknown };
+    delete cached._attrs;
+    delete cached._rawAttrs;
+};
+
 const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
     for (const attribute of CONDITION_ATTRIBUTES) {
         for (const element of root.querySelectorAll(`[${attribute}]`)) {
@@ -37,32 +61,50 @@ const applyConditions = (root: HTMLElement, fields: FieldTypeAll[], prefix: stri
             if (!field) continue;
 
             const keep = attribute === 'cms-if' ? isOn(field) : !isOn(field);
-            if (keep) element.removeAttribute(attribute);
+            if (keep) removeAttributeAsWritten(element, attribute);
             else element.remove();
         }
     }
 };
 
-const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) => {
-    for (const element of root.querySelectorAll(`[${OPTION_LOOP_ATTRIBUTE}]`)) {
-        const name = element.getAttribute(OPTION_LOOP_ATTRIBUTE) || '';
-        const field = findField(fields, prefix, name);
-        if (!field || !isSelectField(field)) continue;
+// Expands one element at a time and searches again, so a loop inside a loop (also one that was
+// just repeated) is expanded too. `repeat` gets the name and returns how to repeat the element's
+// HTML (without the attribute), or undefined when the name matches nothing of this content: then
+// the element keeps its attribute for a nested cms-loop and is not looked at again.
+type Repeat = (template: string) => string;
 
-        element.removeAttribute(OPTION_LOOP_ATTRIBUTE);
-        const template = element.outerHTML;
+const expandEach = (root: HTMLElement, attribute: string, repeat: (name: string) => Repeat | undefined) => {
+    const skipped = new Set<HTMLElement>();
+    for (;;) {
+        const element = root.querySelectorAll(`[${attribute}]`).find(candidate => !skipped.has(candidate));
+        if (!element) return;
+
+        const render = repeat(element.getAttribute(attribute) || '');
+        if (!render) {
+            skipped.add(element);
+            continue;
+        }
+        removeAttributeAsWritten(element, attribute);
+        element.replaceWith(parse(render(element.outerHTML)));
+    }
+};
+
+const applyOptionLoops = (root: HTMLElement, fields: FieldTypeAll[], prefix: string) =>
+    expandEach(root, OPTION_LOOP_ATTRIBUTE, name => {
+        const field = findField(fields, prefix, name);
+        if (!field || !isSelectField(field)) return undefined;
+
         // Only numbered placeholders go into the HTML here. The values themselves are put in
         // by convertFromFieldsValueDefinitions, from the `_#label_#<n>` / `_#value_#<n>`
         // definitions of getFieldsValuesDefinitions, so they are escaped (and carry debug
         // info) exactly like every other field.
-        const repeated = selectOptions(field.attributes.value)
+        const options = selectOptions(field.attributes.value);
+        return template => options
             .map((_, index) => template
                 .split(`{%= ${name}_#label %}`).join(`{%= ${name}_#label_#${index} %}`)
                 .split(`{%= ${name}_#value %}`).join(`{%= ${name}_#value_#${index} %}`))
             .join('');
-        element.replaceWith(parse(repeated));
-    }
-};
+    });
 
 /**
  * Applies cms-if / cms-unless / cms-option-loop for one content. The HTML is parsed only
